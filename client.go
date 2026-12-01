@@ -160,6 +160,24 @@ func setupKeyboardAuth(node *Node) (ssh.AuthMethod, cleanupFunc, error) {
 	}), nil, nil
 }
 
+// forwardLocale forwards the local locale to the remote session. Without it
+// the PTY session runs in the C locale when sshd does not set LANG (e.g.
+// macOS), and tools such as ls render non-ASCII file names as "?".
+func forwardLocale(session *ssh.Session) {
+	keys := []string{"LANG", "LC_ALL", "LC_CTYPE"}
+	forwarded := false
+	for _, key := range keys {
+		if v := os.Getenv(key); v != "" {
+			forwarded = true
+			// Best effort: ignore servers that do not accept the env request.
+			_ = session.Setenv(key, v)
+		}
+	}
+	if !forwarded {
+		_ = session.Setenv("LANG", "en_US.UTF-8")
+	}
+}
+
 func genSSHConfig(node *Node) *defaultClient {
 	// support multiple auth methods
 	// order: agent > key file > default key file > password > keyboard interactive
@@ -276,6 +294,8 @@ func (c *defaultClient) Login() {
 		return
 	}
 	defer session.Close()
+
+	forwardLocale(session)
 
 	fd := int(os.Stdin.Fd())
 	state, err := terminal.MakeRaw(fd)
